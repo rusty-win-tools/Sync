@@ -19,11 +19,18 @@ public sealed partial class MainWindow
 
     private sealed class SyncExperience(MainWindow host)
     {
-        private readonly ListView jobs = List("Saved folder jobs", 216);
+        private readonly SyncTable jobs = new("Saved folder jobs",
+            ("Job", 2, false), ("Direction", 1.3, false), ("Status", 1, false));
+        private readonly StackPanel jobWorkspace = Stack();
+        private readonly Border noJobs = RustyUi.Empty("\uE8B7", "Choose two folders",
+            "Choose New job or drop one or two local folders to start a draft. Save without scanning, then compare when both folders are available.");
+        private readonly TextBlock jobCount = Heading("Saved jobs");
         private readonly TextBlock jobTitle = Heading("Loading jobs…");
-        private readonly TextBlock jobPaths = Body();
-        private readonly TextBlock jobMode = Caption("");
+        private readonly TextBlock jobLeft = Body();
+        private readonly TextBlock jobRight = Body();
+        private readonly TextBlock jobMode = Note();
         private readonly TextBlock jobResult = Body();
+        private readonly StackPanel lastResult = Stack();
         private readonly StackPanel jobActions = Stack();
         private readonly StackPanel pausedActions = Stack();
         private readonly StackPanel watchActions = Stack();
@@ -35,9 +42,13 @@ public sealed partial class MainWindow
         private readonly TextBox name = new() { Header = "Job name", MaxLength = 512 };
         private readonly TextBox left = new() { PlaceholderText = "Local or mapped folder", MaxLength = 4096 };
         private readonly TextBox right = new() { PlaceholderText = "A different existing folder", MaxLength = 4096 };
-        private readonly ComboBox mode = new() { Header = "Direction", ItemsSource = new[] { "Left → right", "Two-way" }, SelectedIndex = 0 };
+        private readonly ComboBox mode = new()
+        {
+            Header = "Direction", ItemsSource = new[] { "Left → right", "Two-way" }, SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
         private readonly TextBlock directionHelp = Body();
-        private readonly TextBox interval = new() { Header = "Watch interval in seconds", MaxLength = 5, Width = 195, HorizontalAlignment = HorizontalAlignment.Left };
+        private readonly TextBox interval = new() { Header = "Watch interval in seconds", MaxLength = 5 };
         private readonly TextBox rules = new() { Header = "Exclude names or paths · one glob per line", AcceptsReturn = true, MaxLength = 8192, MinHeight = 128, MaxHeight = 235, TextWrapping = TextWrapping.Wrap };
         private readonly ContentControl form = new() { IsEnabled = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         private readonly TextBlock phase = Heading("Review before copying");
@@ -48,17 +59,29 @@ public sealed partial class MainWindow
         private readonly StackPanel working = Stack();
         private readonly StackPanel planBody = Stack();
         private readonly ContentControl watchOption = new();
-        private readonly TextBlock watchHelp = Body();
+        private readonly TextBlock watchHelp = Note();
         private readonly TextBlock summary = Body();
-        private readonly TextBlock stats = Body();
-        private readonly TextBox search = new() { PlaceholderText = "Filter relative paths", MaxLength = 500 };
+        private readonly TextBlock toRight = RustyUi.Cell("", true);
+        private readonly TextBlock toLeft = RustyUi.Cell("", true);
+        private readonly TextBlock identical = RustyUi.Cell("", true);
+        private readonly TextBlock excluded = RustyUi.Cell("", true);
+        private readonly TextBlock omitted = RustyUi.Cell("", true);
+        private readonly TextBlock resolved = RustyUi.Cell("", true);
+        private readonly TextBox search = new() { PlaceholderText = "Filter relative paths (Ctrl+F)", MaxLength = 500 };
         private readonly ComboBox category = new() { ItemsSource = new[] { "All", "Copies", "Conflicts", "Unresolved", "Kept" }, SelectedIndex = 0 };
-        private readonly ListView changes = List("Compared files and folders", 224);
-        private readonly TextBlock range = Caption("");
+        private readonly SyncTable changes = new("Compared files and folders",
+            ("Relative path", 2.8, false), ("Action", 1, false));
+        private readonly StackPanel comparison = Stack();
+        private readonly Border noChanges = RustyUi.Empty("\uE73E", "No changes",
+            "Apply once to record the baseline without copying files.");
+        private readonly Border noMatches = RustyUi.Empty("\uE721", "No matching changes",
+            "Clear the filters to see the full comparison. Other changes are still included.");
+        private readonly TextBlock range = Note();
+        private readonly TextBlock decision = Heading("");
         private readonly TextBlock selectedPath = Body();
         private readonly TextBlock reason = Body();
-        private readonly TextBlock leftEvidence = Body();
-        private readonly TextBlock rightEvidence = Body();
+        private readonly SideEvidence leftEvidence = new();
+        private readonly SideEvidence rightEvidence = new();
         private readonly StackPanel choices = Stack();
         private readonly StackPanel selection = Stack();
         private readonly Button previous = IconButton("\uE76B", "Previous page of changes");
@@ -66,7 +89,15 @@ public sealed partial class MainWindow
         private readonly TextBlock activityNote = Body("Activity is stored locally and can include file paths.");
         private readonly TextBox activityQuery = new() { PlaceholderText = "Search activity" };
         private readonly CheckBox errorsOnly = new() { Content = "Failures only" };
-        private readonly ListView events = List("Recent sync activity", 290);
+        private readonly SyncTable events = new("Recent sync activity",
+            ("Task", 2, false), ("Result", 1, false), ("Time", 2.1, true));
+        private readonly StackPanel activityWorkspace = Stack();
+        private readonly Border noEvents = RustyUi.Empty("\uE81C", "No activity yet",
+            "Reviews, copies and scheduled checks appear here after they finish.");
+        private readonly Border noEventsMatch = RustyUi.Empty("\uE721", "No matching activity",
+            "Clear the search or turn off Failures only to see other runs.");
+        private readonly TextBlock eventTitle = Heading("");
+        private readonly TextBlock eventTime = Note();
         private readonly TextBlock eventDetail = Body();
         private readonly ScrollViewer history = new();
         private readonly ScrollViewer reviewPage = new();
@@ -84,11 +115,12 @@ public sealed partial class MainWindow
             return result;
         }
 
-        private static StackPanel Line(params UIElement[] children)
+        private static TextBlock Note(string text = "")
         {
-            var line = Stack(children);
-            line.Orientation = Orientation.Horizontal;
-            return line;
+            var note = Caption(text);
+            note.TextWrapping = TextWrapping.Wrap;
+            note.TextTrimming = TextTrimming.None;
+            return note;
         }
 
         private static TextBlock Body(string text = "") => new()
@@ -96,11 +128,78 @@ public sealed partial class MainWindow
             Text = text, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
         };
 
-        private static ListView List(string label, double maxHeight)
+        private sealed class SyncTable
         {
-            var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = maxHeight };
-            AutomationProperties.SetName(list, label);
-            return list;
+            private string[][] data = [];
+            internal ListView Rows { get; } = new()
+            {
+                SelectionMode = ListViewSelectionMode.Single, ItemContainerStyle = StyleFor("ResultItem"), MaxHeight = 350
+            };
+            internal StackPanel Panel { get; }
+
+            internal SyncTable(string name, params (string Title, double Weight, bool Numeric)[] columns)
+            {
+                AutomationProperties.SetName(Rows, name);
+                Grid Line(string[] cells, bool header) => RustyUi.Cells(columns.Select((column, index) =>
+                {
+                    var text = RustyUi.Cell(cells[index], column.Numeric, header);
+                    if (!header) text.FontSize = 13;
+                    return ((FrameworkElement)text, column.Weight);
+                }).ToArray());
+                var header = RustyUi.Inset(Line(columns.Select(c => c.Title).ToArray(), true));
+                header.Padding = new Thickness(12, 6, 14, 6);
+                Panel = Stack(header, Rows);
+                Panel.Spacing = 2;
+                Panel.Visibility = Visibility.Collapsed;
+                Rows.ContainerContentChanging += (_, args) =>
+                {
+                    if (args.InRecycleQueue || args.ItemIndex < 0 || args.ItemIndex >= data.Length) return;
+                    string[] cells = data[args.ItemIndex];
+                    args.ItemContainer.Content = Line(cells, false);
+                    string label = string.Join("   ·   ", columns.Select((c, i) => $"{c.Title}: {cells[i]}"));
+                    AutomationProperties.SetName(args.ItemContainer, label);
+                    ToolTipService.SetToolTip(args.ItemContainer, label);
+                    args.Handled = true;
+                };
+            }
+
+            internal void Bind(string[][] items)
+            {
+                data = items;
+                Rows.ItemsSource = items.Select(cells => string.Join("   ·   ", cells)).ToArray();
+                Panel.Visibility = ShowIf(items.Length > 0);
+            }
+
+            internal void SizeTo(ScrollViewer page, double reservedHeight) =>
+                page.SizeChanged += (_, args) => Rows.MaxHeight = Math.Clamp(args.NewSize.Height - reservedHeight, 230, 700);
+        }
+
+        private sealed class SideEvidence
+        {
+            internal readonly TextBlock Size = Field();
+            internal readonly TextBlock Modified = Field();
+            internal readonly TextBlock Hash = Field();
+
+            private static TextBlock Field()
+            {
+                var text = RustyUi.Cell("", numeric: true);
+                text.FontSize = 13;
+                text.TextWrapping = TextWrapping.Wrap;
+                text.TextTrimming = TextTrimming.None;
+                text.IsTextSelectionEnabled = true;
+                return text;
+            }
+
+            internal void Show(JsonElement entry)
+            {
+                bool missing = entry.ValueKind == JsonValueKind.Null;
+                Size.Text = missing ? "Missing" : Text(entry, "size");
+                Modified.Text = missing ? "—" : Text(entry, "modified");
+                string hash = missing ? "" : Text(entry, "hash");
+                Hash.Text = hash.Length == 0 ? "—" : $"{hash[..Math.Min(hash.Length, 16)]}…";
+                ToolTipService.SetToolTip(Hash, hash.Length > 0 ? hash : null);
+                AutomationProperties.SetName(Hash, hash.Length > 0 ? $"SHA-256: {hash}" : "No file hash");
+            }
         }
 
         private static string Text(JsonElement item, string field) => item.GetProperty(field).GetString() ?? "";
@@ -111,10 +210,10 @@ public sealed partial class MainWindow
         private static string Pair(JsonElement job) => $"Left: {Folder(job, 0)}\nRight: {Folder(job, 1)}";
         private bool HasPlan => plan.ValueKind == JsonValueKind.Object;
         private bool Decisions => HasPlan && (Number(plan, "resolved") + Number(plan, "omitted") > 0);
-        private JsonElement SelectedJob => jobs.SelectedIndex >= 0 && jobs.SelectedIndex < catalog.Length
-            ? catalog[jobs.SelectedIndex] : throw new InvalidOperationException("Select a job first.");
-        private JsonElement SelectedRow => changes.SelectedIndex >= 0 && changes.SelectedIndex < items.Length
-            ? items[changes.SelectedIndex] : throw new InvalidOperationException("Select a change first.");
+        private JsonElement SelectedJob => jobs.Rows.SelectedIndex >= 0 && jobs.Rows.SelectedIndex < catalog.Length
+            ? catalog[jobs.Rows.SelectedIndex] : throw new InvalidOperationException("Select a job first.");
+        private JsonElement SelectedRow => changes.Rows.SelectedIndex >= 0 && changes.Rows.SelectedIndex < items.Length
+            ? items[changes.Rows.SelectedIndex] : throw new InvalidOperationException("Select a change first.");
         private Button Action(string text, Func<Task> operation, bool primary = false) => host.ActionButton(text, operation, primary);
 
         private void EnsureIdle()
@@ -236,19 +335,19 @@ public sealed partial class MainWindow
 
         private void ShowJob()
         {
-            bool selected = jobs.SelectedIndex >= 0 && jobs.SelectedIndex < catalog.Length;
-            jobActions.Visibility = ShowIf(selected);
+            bool selected = jobs.Rows.SelectedIndex >= 0 && jobs.Rows.SelectedIndex < catalog.Length;
+            jobActions.Visibility = jobMode.Visibility = ShowIf(selected);
             if (!selected)
             {
-                jobTitle.Text = catalog.Length == 0 ? "Choose two folders" : "Select a saved job";
-                jobPaths.Text = "Start with New job. Save without scanning, then compare when both folders are available.";
-                jobResult.Text = jobMode.Text = "";
+                jobTitle.Text = "Select a saved job";
+                lastResult.Visibility = Visibility.Collapsed;
                 return;
             }
             var job = SelectedJob;
             selectedJob = Number(job, "id");
             jobTitle.Text = Text(job, "name");
-            jobPaths.Text = Pair(job);
+            jobLeft.Text = Folder(job, 0);
+            jobRight.Text = Folder(job, 1);
             int patterns = Text(job, "excludes").Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
             bool watching = schedules.TryGetValue(selectedJob, out long due);
             string status = watching ? activeWatch == selectedJob ? "Checking now" : $"Next check in {due:N0}s" : "Paused";
@@ -258,16 +357,21 @@ public sealed partial class MainWindow
             var last = log.FirstOrDefault(item => Text(item, "task").Split(" · ", 2) is [_, var jobName] && jobName == Text(job, "name"));
             jobResult.Text = last.ValueKind == JsonValueKind.Object
                 ? $"{Text(last, "time")}   ·   {(Flag(last, "failed") ? "Stopped" : "Last run")}\n{Text(last, "detail")}" : "";
-            jobResult.Visibility = ShowIf(jobResult.Text.Length > 0);
+            lastResult.Visibility = ShowIf(jobResult.Text.Length > 0);
         }
 
         private void DisplayJobs()
         {
             int target = Array.FindIndex(catalog, item => Number(item, "id") == selectedJob);
-            jobs.ItemsSource = catalog.Select(item =>
-                $"{Text(item, "name")}    ·    {Direction(item)}    ·    {(schedules.ContainsKey(Number(item, "id")) ? "Watching" : "Paused")}").ToArray();
-            jobs.Visibility = ShowIf(catalog.Length > 0);
-            jobs.SelectedIndex = target >= 0 ? target : catalog.Length > 0 ? 0 : -1;
+            jobs.Bind(catalog.Select(item => new[]
+            {
+                Text(item, "name"), Direction(item), schedules.ContainsKey(Number(item, "id")) ? "Watching" : "Paused"
+            }).ToArray());
+            jobCount.Text = $"Saved jobs · {catalog.Length}/64";
+            jobWorkspace.Visibility = ShowIf(catalog.Length > 0);
+            noJobs.Visibility = ShowIf(catalog.Length == 0);
+            jobs.Rows.SelectedIndex = target >= 0 ? target : catalog.Length > 0 ? 0 : -1;
+            if (jobs.Rows.SelectedItem is { } selected) jobs.Rows.ScrollIntoView(selected);
             ShowJob();
         }
 
@@ -415,9 +519,10 @@ public sealed partial class MainWindow
         {
             plan = default;
             items = [];
-            changes.ItemsSource = null;
+            changes.Bind([]);
             planBody.Visibility = Visibility.Collapsed;
             recoveryResult.Children.Clear();
+            recoveryResult.Visibility = Visibility.Collapsed;
             phase.Text = "Review before copying";
             explanation.Text = "Choose a job to compare both folders. Applying requires a separate confirmation.";
             search.Text = "";
@@ -582,6 +687,7 @@ public sealed partial class MainWindow
                         phase.Text = "Verified recovery copy";
                         explanation.Text = $"{path}\nSHA-256   {Text(result, "hash")}\nInspect the copy separately. Review the job again after making any manual changes.";
                         recoveryResult.Children.Add(Action("Copy recovered path", () => Copy(path)));
+                        recoveryResult.Visibility = Visibility.Visible;
                         host.Notify("Recovery copy created. Both job folders are unchanged.", InfoBarSeverity.Success);
                         break;
                     default:
@@ -603,34 +709,23 @@ public sealed partial class MainWindow
             finally { polling = false; }
         }
 
-        private static string Evidence(JsonElement entry)
-        {
-            if (entry.ValueKind == JsonValueKind.Null) return "Missing";
-            string hash = Text(entry, "hash");
-            return $"{Text(entry, "size")}   ·   {Text(entry, "modified")}" +
-                (hash.Length == 0 ? "" : $"\nSHA-256   {hash[..Math.Min(hash.Length, 16)]}…");
-        }
-
         private void Inspect()
         {
             choices.Children.Clear();
-            if (changes.SelectedIndex < 0 || changes.SelectedIndex >= items.Length)
+            if (changes.Rows.SelectedIndex < 0 || changes.Rows.SelectedIndex >= items.Length)
             {
                 selection.Visibility = Visibility.Collapsed;
                 return;
             }
             var row = SelectedRow;
             long index = Number(row, "index");
+            decision.Text = Text(row, "label");
             selectedPath.Text = Text(row, "path");
             reason.Text = Text(row, "reason");
             reason.Visibility = ShowIf(reason.Text.Length > 0);
-            foreach (var (side, text) in new[] { ("left", leftEvidence), ("right", rightEvidence) })
-            {
-                var evidence = row.GetProperty(side);
-                text.Text = Evidence(evidence);
-                ToolTipService.SetToolTip(text, evidence.ValueKind == JsonValueKind.Object ? Text(evidence, "hash") : null);
-            }
-            var buttons = Line();
+            leftEvidence.Show(row.GetProperty("left"));
+            rightEvidence.Show(row.GetProperty("right"));
+            var buttons = RustyUi.Toolbar();
             if (Flag(row, "conflict"))
             {
                 if (Flag(row, "canLeft")) buttons.Children.Add(Action(row.GetProperty("right").ValueKind == JsonValueKind.Null
@@ -641,11 +736,12 @@ public sealed partial class MainWindow
             }
             if (Flag(row, "optional"))
             {
-                bool omitted = Flag(row, "omitted");
-                buttons.Children.Add(Action(omitted ? "Include this file" : "Skip this file once",
-                    () => Decide(index, omitted ? "include" : "omit")));
+                bool skipped = Flag(row, "omitted");
+                buttons.Children.Add(Action(skipped ? "Include this file" : "Skip this file once",
+                    () => Decide(index, skipped ? "include" : "omit")));
             }
             if (buttons.Children.Count > 0) choices.Children.Add(buttons);
+            choices.Visibility = ShowIf(buttons.Children.Count > 0);
             selection.Visibility = Visibility.Visible;
         }
 
@@ -658,24 +754,30 @@ public sealed partial class MainWindow
             phase.Text = $"{Text(job, "name")}   ·   {stage}";
             explanation.Text = $"{Text(plan, "mode")}\n{Pair(job)}";
             summary.Text = Text(plan, "summary");
-            stats.Text = $"{Number(plan, "equal"):N0} identical   ·   {Number(plan, "excluded"):N0} excluded or blocked   ·   " +
-                $"{Number(plan, "omitted"):N0} skipped once   ·   {Number(plan, "resolved"):N0} conflicts resolved";
+            toRight.Text = $"{Number(plan, "toRight"):N0}";
+            toLeft.Text = $"{Number(plan, "toLeft"):N0}";
+            identical.Text = $"{Number(plan, "equal"):N0}";
+            excluded.Text = $"{Number(plan, "excluded"):N0}";
+            omitted.Text = $"{Number(plan, "omitted"):N0}";
+            resolved.Text = $"{Number(plan, "resolved"):N0}";
             bool eligible = Flag(plan, "local") && Number(plan, "omitted") == 0 && Number(plan, "unresolved") == 0;
             watchOption.IsEnabled = eligible;
             watchHelp.Text = !Flag(plan, "local") ? "Use Apply once. Only local disks are eligible for watching." : eligible
                 ? $"Apply + watch requires separate authorization for future copies every {Number(job, "interval"):N0} seconds."
                 : "Include skipped copies and resolve every conflict to enable watching. Apply once still skips them.";
             items = plan.GetProperty("items").EnumerateArray().ToArray();
-            changes.ItemsSource = items.Select(item => $"{Text(item, "label")}    ·    {Text(item, "path")}").ToArray();
+            changes.Bind(items.Select(item => new[] { Text(item, "path"), Text(item, "label") }).ToArray());
             long visible = Number(plan, "visible"), start = Number(plan, "offset");
             int selected = Array.FindIndex(items, item => Number(item, "index") == keep);
-            changes.SelectedIndex = selected < 0 && items.Length > 0 ? 0 : selected;
-            changes.Visibility = ShowIf(items.Length > 0);
+            changes.Rows.SelectedIndex = selected < 0 && items.Length > 0 ? 0 : selected;
+            comparison.Visibility = ShowIf(items.Length > 0);
+            noChanges.Visibility = ShowIf(Number(plan, "total") == 0);
+            noMatches.Visibility = ShowIf(visible == 0 && Number(plan, "total") > 0);
+            previous.Visibility = next.Visibility = ShowIf(visible > Number(plan, "page"));
             previous.IsEnabled = start > 0;
             next.IsEnabled = start + items.Length < visible;
-            range.Text = visible == 0
-                ? Number(plan, "total") == 0 ? "No changes. Apply to record the baseline." : "No matching rows. Other changes are still included."
-                : $"{start + 1:N0}–{start + items.Length:N0} of {visible:N0} matching changes.";
+            range.Text = visible == 0 ? "" : $"{start + 1:N0}–{start + items.Length:N0} of {visible:N0} matching changes";
+            if (changes.Rows.SelectedItem is { } row) changes.Rows.ScrollIntoView(row);
             Inspect();
         }
 
@@ -699,15 +801,39 @@ public sealed partial class MainWindow
 
         private Task Decide(long index, string choice) => Query(0, index, choice);
 
+        private void ShowEvent()
+        {
+            int index = events.Rows.SelectedIndex;
+            if (index < 0 || index >= visibleLog.Length)
+            {
+                eventTitle.Text = "Select a run";
+                eventTime.Text = eventDetail.Text = "";
+                return;
+            }
+            var entry = visibleLog[index];
+            eventTitle.Text = Text(entry, "task");
+            eventTime.Text = $"{Text(entry, "time")}   ·   {(Flag(entry, "failed") ? "Stopped" : "Finished")}";
+            eventDetail.Text = Text(entry, "detail");
+        }
+
         private void FilterActivity()
         {
             string query = activityQuery.Text.Trim();
+            int selected = events.Rows.SelectedIndex;
+            string? keep = selected >= 0 && selected < visibleLog.Length ? visibleLog[selected].GetRawText() : null;
             visibleLog = log.Where(entry => (errorsOnly.IsChecked != true || Flag(entry, "failed")) &&
                 (Text(entry, "time") + " " + Text(entry, "task") + " " + Text(entry, "detail")).Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-            events.ItemsSource = visibleLog.Select(entry =>
-                $"{Text(entry, "time")}    ·    {(Flag(entry, "failed") ? "Stopped   ·   " : "")}{Text(entry, "task")}").ToArray();
-            events.SelectedIndex = visibleLog.Length > 0 ? 0 : -1;
-            eventDetail.Text = visibleLog.Length == 0 ? "No matching activity yet." : Text(visibleLog[0], "detail");
+            events.Bind(visibleLog.Select(entry => new[]
+            {
+                Text(entry, "task"), Flag(entry, "failed") ? "Stopped" : "Finished", Text(entry, "time")
+            }).ToArray());
+            activityWorkspace.Visibility = ShowIf(visibleLog.Length > 0);
+            noEvents.Visibility = ShowIf(log.Length == 0);
+            noEventsMatch.Visibility = ShowIf(log.Length > 0 && visibleLog.Length == 0);
+            int match = keep == null ? -1 : Array.FindIndex(visibleLog, entry => entry.GetRawText() == keep);
+            events.Rows.SelectedIndex = match >= 0 ? match : visibleLog.Length > 0 ? 0 : -1;
+            if (events.Rows.SelectedItem is { } row) events.Rows.ScrollIntoView(row);
+            ShowEvent();
         }
 
         private async Task LoadActivity()
@@ -738,8 +864,9 @@ public sealed partial class MainWindow
 
         private FrameworkElement BuildJobs()
         {
-            jobs.SelectionChanged += (_, _) => ShowJob();
-            pausedActions.Children.Add(Line(Action("Review changes", () => StartReview(Number(SelectedJob, "id")), true),
+            jobs.Rows.SelectionChanged += (_, _) => ShowJob();
+            jobTitle.TextWrapping = TextWrapping.Wrap;
+            pausedActions.Children.Add(RustyUi.Toolbar(Action("Review changes", () => StartReview(Number(SelectedJob, "id")), true),
                 Action("Edit", () => Edit(false)), Action("Remove job", Forget)));
             pausedActions.Children.Add(new Expander
             {
@@ -749,47 +876,70 @@ public sealed partial class MainWindow
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
             });
-            watchActions.Children.Add(Line(Action("Pause & review", () => StartReview(Number(SelectedJob, "id")), true),
+            watchActions.Children.Add(RustyUi.Toolbar(Action("Pause & review", () => StartReview(Number(SelectedJob, "id")), true),
                 Action("Pause this job", () => Pause(Number(SelectedJob, "id")))));
-            watchPanel.Children.Add(Card(Stack(watchStatus, watchProgress, Action("Pause all", () => Pause(null)))));
+            watchPanel.Children.Add(Card(Stack(RustyUi.Toolbar(Action("Pause all", () => Pause(null)), watchStatus), watchProgress)));
             watchPanel.Visibility = Visibility.Collapsed;
+            jobActions.Children.Add(RustyUi.Inset(Stack(
+                RustyUi.Cells((Note("Left"), .5), (jobLeft, 3)),
+                RustyUi.Cells((Note("Right"), .5), (jobRight, 3)))));
             jobActions.Children.Add(pausedActions);
             jobActions.Children.Add(watchActions);
-            jobActions.Children.Add(Line(Action("Copy left versions path", () => Copy(Path.Combine(Folder(SelectedJob, 0), versions))),
+            jobActions.Children.Add(RustyUi.Toolbar(Action("Copy left versions path", () => Copy(Path.Combine(Folder(SelectedJob, 0), versions))),
                 Action("Copy right versions path", () => Copy(Path.Combine(Folder(SelectedJob, 1), versions)))));
             jobActions.Visibility = Visibility.Collapsed;
-            return new ScrollViewer
+            lastResult.Children.Add(RustyUi.Inset(new ScrollViewer { Content = jobResult, MaxHeight = 130 }));
+            lastResult.Visibility = noJobs.Visibility = Visibility.Collapsed;
+            var list = Card(Stack(jobCount, jobs.Panel, Note("Drop one or two local folders here to start a new draft.")));
+            var selected = Card(Stack(jobTitle, jobMode, jobActions, lastResult));
+            list.VerticalAlignment = selected.VerticalAlignment = VerticalAlignment.Top;
+            jobWorkspace.Children.Add(RustyUi.Pair(list, selected, 750));
+            var guidance = new Expander
             {
-                Content = Stack(watchPanel, jobs, Card(Stack(jobTitle, jobMode, jobPaths, jobActions, jobResult)),
-                    Card(Stack(Heading("Review before copying"),
-                        Body("Drop one or two local folders to start a new draft. Review compares both sides. Apply once and Apply + watch each require confirmation. No deletions are mirrored."),
-                        Body("All jobs start paused. Only local disk jobs can be watched. A conflict or error stops that job."),
-                        Body("Replacements move to .rusty-sync-versions on the receiving side. To recover, pause the job, copy a version to a separate folder and inspect it before putting any files back. Review again afterwards.")))),
+                Header = "Review, watching and recovery",
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = Stack(
+                    Body("Review compares both sides. Apply once and Apply + watch each require confirmation. No deletions are mirrored."),
+                    Body("All jobs start paused. Only local disk jobs can be watched. A conflict or error stops that job."),
+                    Body("Replacements move to .rusty-sync-versions on the receiving side. Pause all jobs and recover to a separate folder. Inspect the copy before putting files back, then review again."))
             };
+            var page = new ScrollViewer { Content = Stack(watchPanel, noJobs, jobWorkspace, guidance) };
+            jobs.SizeTo(page, 205);
+            return page;
         }
 
         private FrameworkElement BuildSetup()
         {
-            AutomationProperties.SetName(left, "Left folder");
-            AutomationProperties.SetName(right, "Right folder");
+            Grid FolderLine(string label, TextBox field)
+            {
+                var side = Label(label);
+                side.Width = 46;
+                var pick = Action("Browse", () => Pick(field));
+                AutomationProperties.SetName(field, $"{label} folder");
+                AutomationProperties.SetName(pick, $"Browse {label.ToLowerInvariant()} folder");
+                return Row(side, field, pick);
+            }
+
+            setupTitle.TextWrapping = TextWrapping.Wrap;
             foreach (var input in new[] { name, left, right, rules, interval }) input.TextChanged += (_, _) => MarkEdited();
             mode.SelectionChanged += (_, _) => MarkEdited();
-            form.Content = Stack(Card(Stack(setupTitle, name,
-                Row(Label("Left"), left, Action("Browse left", () => Pick(left))),
-                Row(Label("Right"), right, Action("Browse right", () => Pick(right))),
-                Line(mode, Action("Swap sides", () =>
-                {
-                    (left.Text, right.Text) = (right.Text, left.Text);
-                    return Task.CompletedTask;
-                })),
-                directionHelp, Body("Use two existing, separate folders on local or mapped drives. Windows handles share access. No drive roots, UNC addresses or links."))),
-                Card(Stack(Heading("Scope"), interval,
-                    Body("10–86,400 seconds. Checks on local disks run only after you review and choose Apply + watch, and stop when Sync closes."),
-                    rules,
-                    Body(@"Examples: *.tmp excludes a name anywhere; work\private\** excludes a subtree. Other hidden files are included. Changes to folders, direction or rules begin a new baseline."),
-                    Line(Action("Save & review", () => Save(true), true), Action("Save only", () => Save(false)),
-                        Action("Discard edits", Discard),
-                        Action("Reset rules", () => { rules.Text = Text(defaults, "excludes"); return Task.CompletedTask; })))));
+            var swap = Action("Swap sides", () =>
+            {
+                (left.Text, right.Text) = (right.Text, left.Text);
+                return Task.CompletedTask;
+            });
+            swap.VerticalAlignment = VerticalAlignment.Bottom;
+            var folders = Card(Stack(setupTitle, name, FolderLine("Left", left), FolderLine("Right", right),
+                RustyUi.Pair(mode, swap, 300, 1.5), RustyUi.Inset(directionHelp),
+                Note("Use two existing, separate folders on local or mapped drives. Windows handles share access. No drive roots, UNC addresses or links.")));
+            var scope = Card(Stack(Heading("Scope"), interval,
+                Note("10–86,400 seconds. Checks on local disks run only after you review and choose Apply + watch, and stop when Sync closes."),
+                rules, Note(@"Examples: *.tmp excludes a name anywhere; work\private\** excludes a subtree. Other hidden files are included. Changes to folders, direction or rules begin a new baseline."),
+                Action("Reset rules", () => { rules.Text = Text(defaults, "excludes"); return Task.CompletedTask; })));
+            folders.VerticalAlignment = scope.VerticalAlignment = VerticalAlignment.Top;
+            form.Content = Stack(RustyUi.Pair(folders, scope, 715, 1.12),
+                RustyUi.Toolbar(Action("Save & review", () => Save(true), true),
+                    Action("Save only", () => Save(false)), Action("Discard edits", Discard)));
             return new ScrollViewer { Content = Stack(draftNotice, form) };
         }
 
@@ -797,7 +947,9 @@ public sealed partial class MainWindow
         {
             AutomationProperties.SetName(search, "Filter relative paths");
             AutomationProperties.SetName(category, "Type of change");
-            working.Visibility = planBody.Visibility = selection.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetName(progress, "Sync task progress");
+            phase.TextWrapping = TextWrapping.Wrap;
+            working.Visibility = planBody.Visibility = selection.Visibility = recoveryResult.Visibility = Visibility.Collapsed;
             working.Children.Add(progressNote);
             working.Children.Add(progress);
             working.Children.Add(Action("Cancel task", Cancel));
@@ -809,29 +961,51 @@ public sealed partial class MainWindow
             };
             previous.Click += async (_, _) => await host.GuardAsync(() => Query(-1));
             next.Click += async (_, _) => await host.GuardAsync(() => Query(1));
-            changes.SelectionChanged += (_, _) => Inspect();
-            var evidence = new Grid { ColumnSpacing = 18 };
-            evidence.ColumnDefinitions.Add(new ColumnDefinition());
-            evidence.ColumnDefinitions.Add(new ColumnDefinition());
-            for (int i = 0; i < 2; i++)
+            changes.Rows.SelectionChanged += (_, _) => Inspect();
+            changes.SizeTo(reviewPage, 385);
+            static Grid EvidenceLine(string label, TextBlock first, TextBlock second) =>
+                RustyUi.Cells((Note(label), .85), (first, 1.7), (second, 1.7));
+            var evidence = Stack(
+                EvidenceLine("Side", RustyUi.Cell("Left", true, true), RustyUi.Cell("Right", true, true)),
+                EvidenceLine("Size", leftEvidence.Size, rightEvidence.Size),
+                EvidenceLine("Modified", leftEvidence.Modified, rightEvidence.Modified),
+                EvidenceLine("SHA-256", leftEvidence.Hash, rightEvidence.Hash));
+            evidence.Spacing = 5;
+            Button CopySide(string label, int side) => Action(label,
+                () => Copy(Path.Combine(Folder(plan.GetProperty("job"), side), Text(SelectedRow, "path"))));
+            selection.Children.Add(Card(Stack(decision, selectedPath, reason, RustyUi.Inset(evidence),
+                RustyUi.Toolbar(CopySide("Copy left path", 0), CopySide("Copy right path", 1)), choices)));
+
+            static StackPanel Total(string title, TextBlock value)
             {
-                int side = i;
-                var panel = Stack(Label(side == 0 ? "Left" : "Right"), side == 0 ? leftEvidence : rightEvidence,
-                    Action(side == 0 ? "Copy left path" : "Copy right path",
-                        () => Copy(Path.Combine(Folder(plan.GetProperty("job"), side), Text(SelectedRow, "path")))));
-                Grid.SetColumn(panel, side);
-                evidence.Children.Add(panel);
+                var label = RustyUi.Cell(title, numeric: true, muted: true);
+                AutomationProperties.SetLabeledBy(value, label);
+                var field = Stack(label, value);
+                field.Spacing = 2;
+                return field;
             }
-            selection.Children.Add(Card(Stack(selectedPath, reason, evidence, choices)));
-            planBody.Children.Add(Card(Stack(summary, stats,
-                Body("Filters are for inspection only. Apply includes all pages and hidden rows, except skipped files and unresolved conflicts."))));
-            planBody.Children.Add(Row(category, search, Action("Filter", () => Query())));
-            planBody.Children.Add(Line(previous, next, range));
-            planBody.Children.Add(changes);
-            planBody.Children.Add(selection);
+            var copies = RustyUi.Cells((Total("Left → right", toRight), 1), (Total("Right → left", toLeft), 1), (Total("Identical", identical), 1));
+            var skipped = RustyUi.Cells((Total("Excluded / blocked", excluded), 1.4),
+                (Total("Skipped once", omitted), 1), (Total("Conflicts resolved", resolved), 1.35));
+            planBody.Children.Add(RustyUi.Inset(Stack(summary, RustyUi.Pair(copies, skipped, 735, .85))));
+            var reset = IconButton("\uE894", "Clear change filters");
+            reset.Click += async (_, _) =>
+            {
+                if (changingPlan) return;
+                category.SelectedIndex = 0;
+                search.Text = "";
+                await host.GuardAsync(() => Query());
+            };
+            planBody.Children.Add(Row(category, search, RustyUi.Toolbar(Action("Filter", () => Query()), reset)));
+            var browser = Stack(RustyUi.Toolbar(previous, next, range), changes.Panel);
+            comparison.Children.Add(RustyUi.Pair(browser, selection, 775, 1.04));
+            planBody.Children.Add(comparison);
+            planBody.Children.Add(noChanges);
+            planBody.Children.Add(noMatches);
             watchOption.Content = Action("Apply + watch", () => Apply(true));
+            planBody.Children.Add(Body("Filters are for inspection only. Apply includes all pages and hidden rows, except skipped files and unresolved conflicts."));
             planBody.Children.Add(watchHelp);
-            planBody.Children.Add(Line(Action("Apply once", () => Apply(false), true), watchOption,
+            planBody.Children.Add(RustyUi.Toolbar(Action("Apply once", () => Apply(false), true), watchOption,
                 Action("Compare again", () => StartReview(Number(plan.GetProperty("job"), "id")))));
             reviewPage.Content = Stack(Card(Stack(phase, explanation, working, recoveryResult)), planBody);
             var find = new KeyboardAccelerator { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
@@ -845,13 +1019,15 @@ public sealed partial class MainWindow
             AutomationProperties.SetName(activityQuery, "Filter activity by task or detail");
             activityQuery.TextChanged += (_, _) => FilterActivity();
             errorsOnly.Click += (_, _) => FilterActivity();
-            events.SelectionChanged += (_, _) =>
-            {
-                if (events.SelectedIndex >= 0 && events.SelectedIndex < visibleLog.Length)
-                    eventDetail.Text = Text(visibleLog[events.SelectedIndex], "detail");
-            };
-            history.Content = Stack(Card(Stack(Heading("Recent runs"), activityNote,
-                Row(errorsOnly, activityQuery, Action("Refresh", LoadActivity)), events)), Card(eventDetail));
+            eventTitle.TextWrapping = TextWrapping.Wrap;
+            events.Rows.SelectionChanged += (_, _) => ShowEvent();
+            events.SizeTo(history, 170);
+            var inspector = Card(Stack(eventTitle, eventTime, eventDetail));
+            inspector.VerticalAlignment = VerticalAlignment.Top;
+            activityWorkspace.Children.Add(RustyUi.Pair(events.Panel, inspector, 765, 1.5));
+            history.Content = Stack(Row(errorsOnly, activityQuery, Action("Refresh", LoadActivity)),
+                activityNote, activityWorkspace, noEvents, noEventsMatch);
+            FilterActivity();
             return history;
         }
 

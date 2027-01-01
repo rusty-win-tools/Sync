@@ -200,7 +200,7 @@ impl Workspace {
             .open(dir.join("preview.lock"))?;
         lease
             .try_lock()
-            .context("Use the first Sync preview window to manage jobs.")?;
+            .context("Use the first Sync window to manage jobs.")?;
         let catalog = Catalog::load(&dir)?;
         let activity = activity::Context::default();
         let runner = Runner::start(&dir, &activity)?;
@@ -233,7 +233,7 @@ impl Workspace {
     fn unchanged(&self) -> Result<()> {
         ensure!(
             Catalog::load(&self.dir)? == self.catalog,
-            "The job catalog changed in another process. Reopen the preview."
+            "The job catalog changed in another process. Reopen Sync."
         );
         Ok(())
     }
